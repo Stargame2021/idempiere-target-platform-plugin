@@ -88,8 +88,11 @@ public class TargetPlatformPomGenerator {
                 .map(path -> String.format("<module>%s</module>", pathToString(path)))
                 .collect(joining());
 
+        Path idempiereParentRelativePath = CURRENT_PATH.relativize(IDEMPIERE_PARENT_POM_PATH);
+
         String pomTemplate = readFile(MAIN_POM_TEMPLATE_PATH);
-        String newPom = pomTemplate.replace("${TPdependencies}", dependencies);
+        String newPom = pomTemplate.replace("${TPdependencies}", dependencies)
+                                  .replace("${TPidempiereParent}", pathToString(idempiereParentRelativePath));
         writeFile(MAIN_POM_PATH, newPom);
     }
 
