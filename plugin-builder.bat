@@ -7,6 +7,12 @@ if "%1" == "debug" (
   call set PLUGINS_PATH=%%PLUGINS_PATH:*%1=%%
 )
 
+if defined REPOSITORY_PLUGINS (
+  echo [INFO] Compilados se guardaran en: %REPOSITORY_PLUGINS%
+) else (
+  echo [INFO] REPOSITORY_PLUGINS no definido, se usara la carpeta por defecto: target\
+)
+
 javac TargetPlatformPomGenerator.java
 java TargetPlatformPomGenerator %PLUGINS_PATH%
 call mvn validate -Didempiere.target=com.ingeint.template.p2.targetplatform %DEBUG_MODE%

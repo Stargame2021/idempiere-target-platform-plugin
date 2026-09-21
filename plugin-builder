@@ -3,33 +3,59 @@
 set -e
 
 OPTIONS=
+PLUGINS_ARGS=
 
+# Procesar argumentos: separar opciones especiales de rutas de plugins
 for arg in "$@"
 do
-  if [ "$arg" = "debug" ]; then
+  case "$arg" in
+    debug)
       OPTIONS="$OPTIONS -X"
-      echo "Debug mode"
-      shift
-  fi
-
-  if [ "$arg" = "commit" ]; then
-      echo "Using commit qualifier"
+      echo "[INFO] Debug mode"
+      ;;
+    commit)
+      echo "[INFO] Using commit qualifier"
       [ -z "$GIT_COMMIT" ] && echo "Set GIT_COMMIT variable first" && exit 1
       OPTIONS="$OPTIONS -DforceContextQualifier=$GIT_COMMIT"
-      shift
-  fi
-
-  if [ "$arg" = "build" ]; then
-      echo "Using build number qualifier"
+      ;;
+    build)
+      echo "[INFO] Using build number qualifier"
       [ -z "$BUILD_NUMBER" ] && echo "Set BUILD_NUMBER variable first" && exit 1
       OPTIONS="$OPTIONS -DforceContextQualifier=$BUILD_NUMBER"
-      shift
-  fi
+      ;;
+    *)
+      # Cualquier otro argumento se trata como ruta de plugin
+      PLUGINS_ARGS="$PLUGINS_ARGS \"$arg\""
+      ;;
+  esac
 done
 
+if [ -n "$REPOSITORY_PLUGINS" ]; then
+  echo "[INFO] Compilados se guardaran en: $REPOSITORY_PLUGINS"
+else
+  echo "[INFO] REPOSITORY_PLUGINS no definido, se usara la carpeta por defecto: target/"
+fi
+
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+cd "$SCRIPT_DIR"
+
+echo ""
+echo "[STEP 1/4] Generando POMs..."
 javac TargetPlatformPomGenerator.java
-java TargetPlatformPomGenerator "$@"
+eval java TargetPlatformPomGenerator $PLUGINS_ARGS
+
+echo ""
+echo "[STEP 2/4] Maven validate..."
 mvn validate -Didempiere.target=com.ingeint.template.p2.targetplatform $OPTIONS
+
+echo ""
+echo "[STEP 3/4] Maven verify..."
 mvn verify -Didempiere.target=com.ingeint.template.p2.targetplatform $OPTIONS
+
+echo ""
+echo "[STEP 4/4] Copiando JARs compilados..."
 javac TargetPlatformPluginTagger.java
-java TargetPlatformPluginTagger "$@"
+eval java TargetPlatformPluginTagger $PLUGINS_ARGS
+
+echo ""
+echo "[OK] Build completado."
