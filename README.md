@@ -37,22 +37,6 @@ You could create a file `plugins.txt` with all plugin's paths on newlines, examp
 
 Use `.\plugin-builder.bat` for windows.
 
-- Interactive selective compilation (scans `../plugins`, resolves local OSGi dependencies automatically, and sorts them in topological build order without modifying `plugins.txt`):
-
-```bash
-# Linux / macOS
-./plugin-builder select
-
-# Windows
-.\plugin-builder.bat select
-
-# Combined with debug / build / commit
-.\plugin-builder.bat debug select
-./plugin-builder build select
-```
-
-You can override the scanned plugins directory by setting the `IDEMPIERE_PLUGINS_DIR` environment variable (defaults to `../plugins`).
-
 - Set the current hash commit as qualifier (just for linux) `commit` parameter (it'll need a $GIT_COMMIT env variable):
 
 ```bash
@@ -63,6 +47,66 @@ You can override the scanned plugins directory by setting the `IDEMPIERE_PLUGINS
 
 ```bash
 ./plugin-builder build
+```
+
+## Selective Plugin Compilation (`select` mode)
+
+When working with many plugins, you can compile only the plugin(s) you need instead of building everything in `plugins.txt`. The `select` mode automatically discovers local OSGi plugins, resolves their transitive dependencies between each other, and builds them in topological order without modifying `plugins.txt`.
+
+### Usage
+
+```bash
+# Linux / macOS
+./plugin-builder select
+
+# Windows
+.\plugin-builder.bat select
+
+# Combined with existing flags
+.\plugin-builder.bat debug select
+./plugin-builder debug select
+./plugin-builder build select
+./plugin-builder commit select
+```
+
+### Interactive Menu Commands
+
+| Command | Description |
+| --- | --- |
+| `1, 5, 12` or `1 5 12` | Select one or more plugins by number |
+| `1-4` or `1-3, 8` | Select ranges of plugins |
+| `all` | Select all currently visible plugins |
+| `/text` | Filter the list by substring (e.g. `/tubrica`); `/` resets the filter |
+| `info <n>` | Inspect direct dependencies and full topological build order for plugin `#n` |
+| `q` | Cancel and exit without touching `pom.xml` or running Maven |
+
+After selecting, the tool prints the ordered build plan distinguishing:
+
+- `[SEL]` — plugins you explicitly selected
+- `[DEP]` — local plugins automatically added as transitive dependencies (showing which plugin requires them)
+
+Confirm with `S` (or Enter) to compile, `e` to edit the selection, or `n` to cancel.
+
+### How Dependency Resolution Works
+
+- Scans `../plugins` recursively (up to depth 3) for folders containing both `pom.xml` and `META-INF/MANIFEST.MF`, excluding helper folders and `*.test` fragments by default.
+- Parses each `META-INF/MANIFEST.MF` to detect local inter-plugin dependencies declared via `Require-Bundle`, `Fragment-Host`, and `Import-Package` (matched against local `Export-Package`). Core iDempiere and third-party bundles are ignored since they come from the Target Platform.
+- Orders the transitive closure topologically (dependencies before dependents) and warns if a circular dependency is detected.
+- Writes the resolved paths to a temporary `.selected-plugins.tmp` file (passed via `--list-file` to `TargetPlatformPomGenerator` and `TargetPlatformPluginTagger`) and deletes it automatically when finished.
+
+### Optional Environment Variables
+
+- `IDEMPIERE_PLUGINS_DIR`: overrides the directory scanned by `select` mode (defaults to `../plugins`).
+- `PLUGINS_OUTPUT_DIR`: overrides the directory where `TargetPlatformPluginTagger` copies compiled SNAPSHOT JARs (defaults to `../plugins/compilados`).
+
+### Running Selector Unit Tests
+
+```bash
+# Linux / macOS
+javac TargetPlatformPomGenerator.java TargetPlatformPluginTagger.java TargetPlatformPluginSelector.java TargetPlatformPluginSelectorTest.java && java -ea TargetPlatformPluginSelectorTest
+
+# Windows (PowerShell)
+javac TargetPlatformPomGenerator.java TargetPlatformPluginTagger.java TargetPlatformPluginSelector.java TargetPlatformPluginSelectorTest.java; java -ea TargetPlatformPluginSelectorTest
 ```
 
 ## How does it work?
