@@ -37,6 +37,22 @@ You could create a file `plugins.txt` with all plugin's paths on newlines, examp
 
 Use `.\plugin-builder.bat` for windows.
 
+- Interactive selective compilation (scans `../plugins`, resolves local OSGi dependencies automatically, and sorts them in topological build order without modifying `plugins.txt`):
+
+```bash
+# Linux / macOS
+./plugin-builder select
+
+# Windows
+.\plugin-builder.bat select
+
+# Combined with debug / build / commit
+.\plugin-builder.bat debug select
+./plugin-builder build select
+```
+
+You can override the scanned plugins directory by setting the `IDEMPIERE_PLUGINS_DIR` environment variable (defaults to `../plugins`).
+
 - Set the current hash commit as qualifier (just for linux) `commit` parameter (it'll need a $GIT_COMMIT env variable):
 
 ```bash
