@@ -13,12 +13,16 @@
 .EXAMPLE
     ./plugin-builder -DebugMode `
         "$env:REPOSITORY_PLUGINS\net.frontuari.custom\net.frontuari.custom"
+
+.EXAMPLE
+    ./plugin-builder.ps1 -Select
 #>
 
 param(
     [switch]$DebugMode,
     [switch]$commit,
     [switch]$build,
+    [switch]$Select,
     [Parameter(ValueFromRemainingArguments = $true)]
     [string[]]$PluginPaths
 )
@@ -83,41 +87,65 @@ if ($env:REPOSITORY_PLUGINS) {
 # ---------------------------------------------------------------------------
 $pluginsTxtPath     = Join-Path $PSScriptRoot "plugins.txt"
 $pluginsTxtCreated  = $false
+$selectedFilePath   = Join-Path $PSScriptRoot ".selected-plugins.tmp"
+$javaListArgs       = @()
 
-if ($PluginPaths -and $PluginPaths.Count -gt 0) {
+# Permitir tambien ./plugin-builder.ps1 select como argumento posicional
+if (-not $Select -and $PluginPaths -and ($PluginPaths | Where-Object { $_ -ieq "select" })) {
+    $Select = $true
+    $PluginPaths = @($PluginPaths | Where-Object { $_ -ine "select" })
+}
 
-    # Quitar trailing backslash/slash que PowerShell incluye cuando la ruta
-    # termina en \ dentro de comillas dobles: "D:\path\"
-    $CleanPaths = $PluginPaths | ForEach-Object { $_.TrimEnd('\', '/') }
+if (-not $Select) {
+    if ($PluginPaths -and $PluginPaths.Count -gt 0) {
 
-    # Escribir en UTF-8 SIN BOM.
-    # Set-Content -Encoding UTF8 en PowerShell 5 agrega BOM (\xEF\xBB\xBF),
-    # lo que Java interpreta como caracter invalido al inicio de la primera ruta.
-    $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
-    [System.IO.File]::WriteAllLines($pluginsTxtPath, [string[]]$CleanPaths, $utf8NoBom)
-    $pluginsTxtCreated = $true
+        # Quitar trailing backslash/slash que PowerShell incluye cuando la ruta
+        # termina en \ dentro de comillas dobles: "D:\path\"
+        $CleanPaths = $PluginPaths | ForEach-Object { $_.TrimEnd('\', '/') }
 
-    Write-Host "[INFO] Rutas de plugins:"
-    $CleanPaths | ForEach-Object { Write-Host "        $_" }
+        # Escribir en UTF-8 SIN BOM.
+        # Set-Content -Encoding UTF8 en PowerShell 5 agrega BOM (\xEF\xBB\xBF),
+        # lo que Java interpreta como caracter invalido al inicio de la primera ruta.
+        $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+        [System.IO.File]::WriteAllLines($pluginsTxtPath, [string[]]$CleanPaths, $utf8NoBom)
+        $pluginsTxtCreated = $true
 
-} elseif (Test-Path $pluginsTxtPath) {
-    Write-Host "[INFO] Leyendo rutas desde: $pluginsTxtPath"
-} else {
-    Write-Warning "No se especificaron rutas de plugins y no existe plugins.txt"
+        Write-Host "[INFO] Rutas de plugins:"
+        $CleanPaths | ForEach-Object { Write-Host "        $_" }
+
+    } elseif (Test-Path $pluginsTxtPath) {
+        Write-Host "[INFO] Leyendo rutas desde: $pluginsTxtPath"
+    } else {
+        Write-Warning "No se especificaron rutas de plugins y no existe plugins.txt"
+    }
 }
 
 # ---------------------------------------------------------------------------
 # Ejecutar build desde la carpeta del script
-# Java lee las rutas directamente de plugins.txt (sin argumentos de CLI)
 # ---------------------------------------------------------------------------
 Push-Location $PSScriptRoot
 try {
+
+    if ($Select) {
+        if (Test-Path $selectedFilePath) { Remove-Item $selectedFilePath -Force }
+        & javac TargetPlatformPluginSelector.java
+        if ($LASTEXITCODE -ne 0) { throw "Error compilando TargetPlatformPluginSelector.java" }
+
+        & java TargetPlatformPluginSelector --output $selectedFilePath
+        if ($LASTEXITCODE -ne 0) {
+            if ($LASTEXITCODE -eq 2) {
+                return
+            }
+            throw "Error ejecutando TargetPlatformPluginSelector"
+        }
+        $javaListArgs = @("--list-file", $selectedFilePath)
+    }
 
     Write-Host "`n[STEP 1/4] Generando POMs..."
     & javac TargetPlatformPomGenerator.java
     if ($LASTEXITCODE -ne 0) { throw "Error compilando TargetPlatformPomGenerator.java" }
 
-    & java TargetPlatformPomGenerator
+    & java TargetPlatformPomGenerator @javaListArgs
     if ($LASTEXITCODE -ne 0) { throw "Error ejecutando TargetPlatformPomGenerator" }
 
     Write-Host "`n[STEP 2/4] Maven validate..."
@@ -134,13 +162,16 @@ try {
     & javac TargetPlatformPluginTagger.java
     if ($LASTEXITCODE -ne 0) { throw "Error compilando TargetPlatformPluginTagger.java" }
 
-    & java TargetPlatformPluginTagger
+    & java TargetPlatformPluginTagger @javaListArgs
     if ($LASTEXITCODE -ne 0) { throw "Error ejecutando TargetPlatformPluginTagger" }
 
 } finally {
     # Eliminar plugins.txt si fue creado por este script
     if ($pluginsTxtCreated -and (Test-Path $pluginsTxtPath)) {
         Remove-Item $pluginsTxtPath -Force
+    }
+    if ($Select -and (Test-Path $selectedFilePath)) {
+        Remove-Item $selectedFilePath -Force
     }
     Pop-Location
 }

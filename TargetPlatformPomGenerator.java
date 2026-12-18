@@ -47,15 +47,26 @@ public class TargetPlatformPomGenerator {
         writeMainPom(pluginPaths);
     }
 
-    private static List<Path> getPluginsPath(String[] args) throws IOException {
-        List<String> stringPaths = Arrays.asList(args);
+    static List<Path> getPluginsPath(String[] args) throws IOException {
+        List<String> stringPaths;
 
-        if (stringPaths.isEmpty() && PLUGIN_FILE_LIST.toFile().exists()) {
-            stringPaths = Files.readAllLines(PLUGIN_FILE_LIST, StandardCharsets.UTF_8);
-            System.out.printf("Reading plugins path from file: %s\n", PLUGIN_FILE_LIST);
+        if (args.length >= 2 && "--list-file".equals(args[0])) {
+            Path listFile = Paths.get(args[1]).toAbsolutePath().normalize();
+            stringPaths = Files.readAllLines(listFile, StandardCharsets.UTF_8);
+            System.out.printf("Reading plugins path from file: %s\n", listFile);
+        } else {
+            stringPaths = Arrays.asList(args);
+            if (stringPaths.isEmpty() && PLUGIN_FILE_LIST.toFile().exists()) {
+                stringPaths = Files.readAllLines(PLUGIN_FILE_LIST, StandardCharsets.UTF_8);
+                System.out.printf("Reading plugins path from file: %s\n", PLUGIN_FILE_LIST);
+            }
         }
 
-        return stringPaths.stream().map(s -> Paths.get(s).toAbsolutePath()).collect(toList());
+        return stringPaths.stream()
+                .map(String::trim)
+                .filter(s -> !s.isEmpty())
+                .map(s -> Paths.get(s).toAbsolutePath().normalize())
+                .collect(toList());
     }
 
     private static void writeTargetPlatform() throws IOException {
