@@ -16,6 +16,9 @@ import static java.util.stream.Collectors.toList;
 public class TargetPlatformPluginTagger {
 
     private static final Path PLUGINS_TARGET_PATH = Paths.get("target").toAbsolutePath();
+    private static final Path COMPILADOS_PATH = System.getenv("PLUGINS_OUTPUT_DIR") != null
+            ? Paths.get(System.getenv("PLUGINS_OUTPUT_DIR")).toAbsolutePath().normalize()
+            : Paths.get("../plugins/compilados").toAbsolutePath().normalize();
     private static final Path PLUGIN_FILE_LIST = Paths.get("plugins.txt").toAbsolutePath();
 
     public static void main(String[] args) throws IOException {
@@ -27,22 +30,39 @@ public class TargetPlatformPluginTagger {
         for (Path path : paths) {
             Path targetPath = path.resolve("target").toAbsolutePath().normalize();
             File targetFolder = targetPath.toFile();
+            if (!targetFolder.exists() || targetFolder.listFiles() == null) {
+                continue;
+            }
             for (File file : targetFolder.listFiles()) {
                 if (file.isFile() && file.getName().endsWith("SNAPSHOT.jar")) {
-                    JarInputStream jarStream = new JarInputStream(new FileInputStream(file));
-                    Manifest manifest = jarStream.getManifest();
+                    Manifest manifest;
+                    try (JarInputStream jarStream = new JarInputStream(new FileInputStream(file))) {
+                        manifest = jarStream.getManifest();
+                    }
 
                     String symbolicName = manifest.getMainAttributes().getValue("Bundle-SymbolicName");
+                    if (symbolicName != null && symbolicName.contains(";")) {
+                        symbolicName = symbolicName.split(";")[0].trim();
+                    }
                     String version = manifest.getMainAttributes().getValue("Bundle-Version");
-                    String jarName = String.format("%s-%s.jar", symbolicName, version);
+                    String cleanVersion = version;
+                    if (version != null) {
+                        String[] parts = version.split("\\.");
+                        if (parts.length >= 3) {
+                            cleanVersion = parts[0] + "." + parts[1] + "." + parts[2];
+                        }
+                    }
 
-                    Path newJar = file.toPath().getParent().resolve(jarName).toAbsolutePath();
-                    Path newJarInTarget = PLUGINS_TARGET_PATH.resolve(jarName).toAbsolutePath();
+                    String snapshotJarName = file.getName();
+                    String cleanJarName = String.format("%s-%s.jar", symbolicName, cleanVersion);
 
-                    Files.copy(file.toPath(), newJar, StandardCopyOption.REPLACE_EXISTING);
+                    Path newJarInTarget = PLUGINS_TARGET_PATH.resolve(cleanJarName).toAbsolutePath();
+                    Path newJarInCompilados = COMPILADOS_PATH.resolve(snapshotJarName).toAbsolutePath();
+
                     Files.copy(file.toPath(), newJarInTarget, StandardCopyOption.REPLACE_EXISTING);
+                    Files.copy(file.toPath(), newJarInCompilados, StandardCopyOption.REPLACE_EXISTING);
 
-                    System.out.printf("Output plugin: %s\n", newJarInTarget);
+                    System.out.printf("Output plugin: %s\n", newJarInCompilados);
                 }
             }
         }
@@ -50,16 +70,27 @@ public class TargetPlatformPluginTagger {
 
     private static void createBundlesTarget() {
         PLUGINS_TARGET_PATH.toFile().mkdirs();
+        COMPILADOS_PATH.toFile().mkdirs();
     }
 
-    private static List<Path> getPluginsPath(String[] args) throws IOException {
-        List<String> stringPaths = Arrays.asList(args);
+    static List<Path> getPluginsPath(String[] args) throws IOException {
+        List<String> stringPaths;
 
-        if (stringPaths.isEmpty() && PLUGIN_FILE_LIST.toFile().exists()) {
-            stringPaths = Files.readAllLines(PLUGIN_FILE_LIST, StandardCharsets.UTF_8);
+        if (args.length >= 2 && "--list-file".equals(args[0])) {
+            Path listFile = Paths.get(args[1]).toAbsolutePath().normalize();
+            stringPaths = Files.readAllLines(listFile, StandardCharsets.UTF_8);
+        } else {
+            stringPaths = Arrays.asList(args);
+            if (stringPaths.isEmpty() && PLUGIN_FILE_LIST.toFile().exists()) {
+                stringPaths = Files.readAllLines(PLUGIN_FILE_LIST, StandardCharsets.UTF_8);
+            }
         }
 
-        return stringPaths.stream().map(s -> Paths.get(s).toAbsolutePath()).collect(toList());
+        return stringPaths.stream()
+                .map(String::trim)
+                .filter(s -> !s.isEmpty())
+                .map(s -> Paths.get(s).toAbsolutePath().normalize())
+                .collect(toList());
     }
 
 }

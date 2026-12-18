@@ -2,30 +2,51 @@
 
 set -e
 
-OPTIONS=
+OPTIONS=""
+SELECT_MODE=0
+SELECTED_FILE=".selected-plugins.tmp"
+PLUGIN_ARGS=""
 
-for arg in "$@"
-do
-  if [ "$arg" = "debug" ]; then
+for arg in "$@"; do
+  case "$arg" in
+    debug)
       OPTIONS="$OPTIONS -X"
       echo "Debug mode"
-      shift
-  fi
-
-  if [ "$arg" = "commit" ]; then
+      ;;
+    commit)
       echo "Using commit qualifier"
       [ -z "$GIT_COMMIT" ] && echo "Set GIT_COMMIT variable first" && exit 1
       OPTIONS="$OPTIONS -DforceContextQualifier=$GIT_COMMIT"
-      shift
-  fi
-
-  if [ "$arg" = "build" ]; then
+      ;;
+    build)
       echo "Using build number qualifier"
       [ -z "$BUILD_NUMBER" ] && echo "Set BUILD_NUMBER variable first" && exit 1
       OPTIONS="$OPTIONS -DforceContextQualifier=$BUILD_NUMBER"
-      shift
-  fi
+      ;;
+    select)
+      SELECT_MODE=1
+      ;;
+    *)
+      PLUGIN_ARGS="$PLUGIN_ARGS \"$arg\""
+      ;;
+  esac
 done
+
+cleanup() {
+  if [ "$SELECT_MODE" -eq 1 ] && [ -f "$SELECTED_FILE" ]; then
+    rm -f "$SELECTED_FILE"
+  fi
+}
+trap cleanup EXIT INT TERM
+
+if [ "$SELECT_MODE" -eq 1 ]; then
+  rm -f "$SELECTED_FILE"
+  javac TargetPlatformPluginSelector.java
+  java TargetPlatformPluginSelector --output "$SELECTED_FILE"
+  set -- --list-file "$SELECTED_FILE"
+else
+  eval "set -- $PLUGIN_ARGS"
+fi
 
 javac TargetPlatformPomGenerator.java
 java TargetPlatformPomGenerator "$@"
