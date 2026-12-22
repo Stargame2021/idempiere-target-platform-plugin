@@ -19,6 +19,7 @@ public class TargetPlatformPluginSelectorTest {
         testParseSelectionInputValidAndInvalid();
         testWriteSelectedPluginsFile();
         testPluginTaggerReadsListFile();
+        testLenientManifestParsingOnInvalidHeaderField();
         System.out.println("ALL TESTS PASSED");
     }
 
@@ -241,6 +242,36 @@ public class TargetPlatformPluginSelectorTest {
 
             List<Path> positional = TargetPlatformPluginTagger.getPluginsPath(new String[]{p1.toString()});
             assertEquals(Collections.singletonList(p1), positional, "Tagger should preserve positional args");
+        } finally {
+            deleteRecursively(tempRoot);
+        }
+    }
+
+    private static void testLenientManifestParsingOnInvalidHeaderField() throws IOException {
+        Path tempRoot = Files.createTempDirectory("tp-lenient-mf-test-");
+        try {
+            Path pluginDir = tempRoot.resolve("quirky.plugin");
+            Files.createDirectories(pluginDir.resolve("META-INF"));
+            Files.writeString(pluginDir.resolve("pom.xml"), "<project/>", StandardCharsets.UTF_8);
+            // Triggers java.util.jar.Manifest IOException: invalid header field (BOM + tab continuation + malformed line)
+            String quirkyManifest = "\uFEFFManifest-Version: 1.0\r\n"
+                    + "Bundle-ManifestVersion: 2\r\n"
+                    + "Bundle-SymbolicName: quirky.plugin;singleton:=true\r\n"
+                    + "Require-Bundle: org.adempiere.base,\r\n"
+                    + "\tnet.frontuari.custom;bundle-version=\"[12.0.0,13.0.0)\"\r\n"
+                    + "InvalidLineWithoutColon\r\n"
+                    + "Export-Package: quirky.plugin.api\r\n";
+            Files.writeString(pluginDir.resolve("META-INF/MANIFEST.MF"), quirkyManifest, StandardCharsets.UTF_8);
+
+            List<TargetPlatformPluginSelector.PluginInfo> plugins = TargetPlatformPluginSelector.discoverPlugins(tempRoot);
+            assertEquals(1, plugins.size(), "Should parse quirky MANIFEST.MF via lenient fallback");
+            assertEquals("quirky.plugin", plugins.get(0).symbolicName, "SymbolicName parsed");
+            assertEquals(Arrays.asList("org.adempiere.base", "net.frontuari.custom"),
+                    plugins.get(0).requiredBundles,
+                    "Tab-indented Require-Bundle continuation parsed");
+            assertEquals(Collections.singletonList("quirky.plugin.api"),
+                    plugins.get(0).exportedPackages,
+                    "Export-Package parsed after malformed line");
         } finally {
             deleteRecursively(tempRoot);
         }

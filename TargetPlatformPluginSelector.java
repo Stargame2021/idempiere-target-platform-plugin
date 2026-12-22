@@ -92,9 +92,14 @@ public class TargetPlatformPluginSelector {
                 Path pomPath = dir.resolve("pom.xml");
                 Path manifestPath = dir.resolve("META-INF").resolve("MANIFEST.MF");
                 if (Files.isRegularFile(pomPath) && Files.isRegularFile(manifestPath)) {
-                    PluginInfo info = parseManifest(dir, manifestPath);
-                    if (info != null && !info.symbolicName.endsWith(".test")) {
-                        discovered.add(info);
+                    try {
+                        PluginInfo info = parseManifest(dir, manifestPath);
+                        if (info != null && !info.symbolicName.endsWith(".test")) {
+                            discovered.add(info);
+                        }
+                    } catch (IOException e) {
+                        System.err.printf("[WARN] Omitiendo plugin por error leyendo %s: %s%n",
+                                manifestPath, e.getMessage());
                     }
                     return FileVisitResult.SKIP_SUBTREE;
                 }
@@ -107,19 +112,15 @@ public class TargetPlatformPluginSelector {
     }
 
     static PluginInfo parseManifest(Path pluginDir, Path manifestPath) throws IOException {
-        Manifest manifest;
-        try (InputStream in = Files.newInputStream(manifestPath)) {
-            manifest = new Manifest(in);
-        }
-        Attributes attrs = manifest.getMainAttributes();
-        String symbolicName = parseSymbolicName(attrs.getValue("Bundle-SymbolicName"));
+        Map<String, String> headers = readManifestHeaders(manifestPath);
+        String symbolicName = parseSymbolicName(headers.get("bundle-symbolicname"));
         if (symbolicName == null || symbolicName.isEmpty()) {
             return null;
         }
-        List<String> requiredBundles = parseOsgiHeaderNames(attrs.getValue("Require-Bundle"));
-        String fragmentHost = parseSymbolicName(attrs.getValue("Fragment-Host"));
-        List<String> exportedPackages = parseOsgiHeaderNames(attrs.getValue("Export-Package"));
-        List<String> importedPackages = parseOsgiHeaderNames(attrs.getValue("Import-Package"));
+        List<String> requiredBundles = parseOsgiHeaderNames(headers.get("require-bundle"));
+        String fragmentHost = parseSymbolicName(headers.get("fragment-host"));
+        List<String> exportedPackages = parseOsgiHeaderNames(headers.get("export-package"));
+        List<String> importedPackages = parseOsgiHeaderNames(headers.get("import-package"));
         return new PluginInfo(
                 symbolicName,
                 pluginDir.toAbsolutePath().normalize(),
@@ -128,6 +129,58 @@ public class TargetPlatformPluginSelector {
                 exportedPackages,
                 importedPackages
         );
+    }
+
+    static Map<String, String> readManifestHeaders(Path manifestPath) throws IOException {
+        try (InputStream in = Files.newInputStream(manifestPath)) {
+            Manifest manifest = new Manifest(in);
+            Attributes attrs = manifest.getMainAttributes();
+            Map<String, String> headers = new HashMap<>();
+            for (Map.Entry<Object, Object> entry : attrs.entrySet()) {
+                if (entry.getKey() != null && entry.getValue() != null) {
+                    headers.put(entry.getKey().toString().toLowerCase(), entry.getValue().toString());
+                }
+            }
+            return headers;
+        } catch (IOException strictFailure) {
+            List<String> lines = Files.readAllLines(manifestPath, StandardCharsets.UTF_8);
+            return parseManifestHeadersLenient(lines);
+        }
+    }
+
+    static Map<String, String> parseManifestHeadersLenient(List<String> lines) {
+        Map<String, String> headers = new HashMap<>();
+        String currentKey = null;
+        StringBuilder currentValue = new StringBuilder();
+
+        for (int i = 0; i < lines.size(); i++) {
+            String line = lines.get(i);
+            if (i == 0 && !line.isEmpty() && line.charAt(0) == '\uFEFF') {
+                line = line.substring(1);
+            }
+            if (line.isEmpty() || line.trim().isEmpty()) {
+                continue;
+            }
+            char first = line.charAt(0);
+            if ((first == ' ' || first == '\t') && currentKey != null) {
+                currentValue.append(first == ' ' ? line.substring(1) : line.trim());
+                continue;
+            }
+            int colonIdx = line.indexOf(':');
+            if (colonIdx <= 0) {
+                continue;
+            }
+            if (currentKey != null) {
+                headers.put(currentKey, currentValue.toString().trim());
+            }
+            currentKey = line.substring(0, colonIdx).trim().toLowerCase();
+            currentValue.setLength(0);
+            currentValue.append(line.substring(colonIdx + 1).trim());
+        }
+        if (currentKey != null) {
+            headers.put(currentKey, currentValue.toString().trim());
+        }
+        return headers;
     }
 
     static String parseSymbolicName(String rawValue) {
