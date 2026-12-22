@@ -6,3 +6,5 @@ pom.xml
 *.targetplatform.target
 plugins.txt
 .selected-plugins.tmp
+.env
+.Env

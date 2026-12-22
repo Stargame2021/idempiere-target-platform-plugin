@@ -23,12 +23,46 @@ param(
     [switch]$commit,
     [switch]$build,
     [switch]$Select,
+    [string]$Dir,
     [Parameter(ValueFromRemainingArguments = $true)]
     [string[]]$PluginPaths
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+
+$CallerDir = (Get-Location).Path
+$HasDirArg = $PSBoundParameters.ContainsKey('Dir')
+if ($HasDirArg -and [string]::IsNullOrWhiteSpace($Dir)) {
+    Write-Error "El valor de -Dir no puede estar vacio. Uso: -dir=<ruta|clave>"
+    exit 1
+}
+
+# Permitir tambien -dir=<ruta|clave>, --dir=<ruta|clave> o -dir <ruta|clave> en argumentos restantes
+if ($PluginPaths -and $PluginPaths.Count -gt 0) {
+    $FilteredPaths = @()
+    for ($i = 0; $i -lt $PluginPaths.Count; $i++) {
+        $arg = $PluginPaths[$i]
+        if ($arg -ieq "-dir" -or $arg -ieq "--dir") {
+            if ($i + 1 -ge $PluginPaths.Count -or [string]::IsNullOrWhiteSpace($PluginPaths[$i + 1])) {
+                Write-Error "Falta el valor para $arg. Uso: -dir=<ruta|clave>"
+                exit 1
+            }
+            $Dir = $PluginPaths[++$i]
+            $HasDirArg = $true
+        } elseif ($arg -match '^--?dir=(.*)$') {
+            $Dir = $matches[1]
+            if ([string]::IsNullOrWhiteSpace($Dir)) {
+                Write-Error "El valor de $arg no puede estar vacio. Uso: -dir=<ruta|clave>"
+                exit 1
+            }
+            $HasDirArg = $true
+        } else {
+            $FilteredPaths += $arg
+        }
+    }
+    $PluginPaths = $FilteredPaths
+}
 
 # ---------------------------------------------------------------------------
 # Opciones de Maven
@@ -60,20 +94,19 @@ if ($build) {
 
 # ---------------------------------------------------------------------------
 # Carpeta de salida de JARs compilados
-# Si REPOSITORY_PLUGINS esta definida -> crea y usa subcarpeta "compilados"
-# Si no -> usa "target\" local
+# Prioridad: -dir=<ruta|clave> > REPOSITORY_PLUGINS_COMPILADOS / REPOSITORY_PLUGINS > target\
 # ---------------------------------------------------------------------------
-if ($env:REPOSITORY_PLUGINS) {
-    $CompiladosPath = Join-Path $env:REPOSITORY_PLUGINS "compilados"
-    if (-not (Test-Path $CompiladosPath)) {
-        New-Item -ItemType Directory -Path $CompiladosPath -Force | Out-Null
-        Write-Host "[INFO] Carpeta creada: $CompiladosPath"
+if (-not $HasDirArg) {
+    if ($env:REPOSITORY_PLUGINS) {
+        $CompiladosPath = Join-Path $env:REPOSITORY_PLUGINS "compilados"
+        if (-not (Test-Path $CompiladosPath)) {
+            New-Item -ItemType Directory -Path $CompiladosPath -Force | Out-Null
+            Write-Host "[INFO] Carpeta creada: $CompiladosPath"
+        }
+        $env:REPOSITORY_PLUGINS_COMPILADOS = $CompiladosPath
+    } else {
+        $env:REPOSITORY_PLUGINS_COMPILADOS = ""
     }
-    $env:REPOSITORY_PLUGINS_COMPILADOS = $CompiladosPath
-    Write-Host "[INFO] Compilados se guardaran en: $CompiladosPath"
-} else {
-    Write-Host "[INFO] REPOSITORY_PLUGINS no definido, se usara la carpeta por defecto: target\"
-    $env:REPOSITORY_PLUGINS_COMPILADOS = ""
 }
 
 # ---------------------------------------------------------------------------
@@ -126,6 +159,24 @@ if (-not $Select) {
 Push-Location $PSScriptRoot
 try {
 
+    # Compilar TargetPlatformPluginTagger una sola vez para validar/resolver la ruta destino antes de Maven
+    & javac TargetPlatformPluginTagger.java
+    if ($LASTEXITCODE -ne 0) { throw "Error compilando TargetPlatformPluginTagger.java" }
+
+    if ($HasDirArg) {
+        $ResolvedOutputDir = (& java TargetPlatformPluginTagger --resolve-dir $Dir --base-dir $CallerDir) | Select-Object -Last 1
+    } else {
+        $ResolvedOutputDir = (& java TargetPlatformPluginTagger --resolve-dir-default) | Select-Object -Last 1
+    }
+    if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($ResolvedOutputDir)) {
+        throw "No se pudo resolver la carpeta de salida."
+    }
+
+    Write-Host "[INFO] Compilados se guardaran en: $ResolvedOutputDir"
+    if (-not (Test-Path $ResolvedOutputDir)) {
+        Write-Host "[INFO] La carpeta destino no existe; se creara automaticamente al copiar los JARs."
+    }
+
     if ($Select) {
         if (Test-Path $selectedFilePath) { Remove-Item $selectedFilePath -Force }
         & javac TargetPlatformPluginSelector.java
@@ -159,10 +210,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "Maven verify fallo" }
 
     Write-Host "`n[STEP 4/4] Copiando JARs compilados..."
-    & javac TargetPlatformPluginTagger.java
-    if ($LASTEXITCODE -ne 0) { throw "Error compilando TargetPlatformPluginTagger.java" }
-
-    & java TargetPlatformPluginTagger @javaListArgs
+    & java TargetPlatformPluginTagger --output-dir $ResolvedOutputDir @javaListArgs
     if ($LASTEXITCODE -ne 0) { throw "Error ejecutando TargetPlatformPluginTagger" }
 
 } finally {

@@ -99,11 +99,53 @@ Confirm with `S` (or Enter) to compile, `e` to edit the selection, or `n` to can
 - Orders the transitive closure topologically (dependencies before dependents) and warns if a circular dependency is detected.
 - Writes the resolved paths to a temporary `.selected-plugins.tmp` file (passed via `--list-file` to `TargetPlatformPomGenerator` and `TargetPlatformPluginTagger`) and deletes it automatically when finished.
 
+### Output Directory (`-dir=<path|key>`) and `.Env` Aliases
+
+You can override the output directory for compiled JARs per build using `-dir=<path|key>` (also accepts `--dir=<path|key>` or `-dir <path|key>`). If the destination folder does not exist yet, it is created automatically when JARs are copied.
+
+```bash
+# Direct path (creates the directory if missing)
+./plugin-builder /plugin-path-1 -dir=/home/user/Documentos/Cliente/pluginsCliente12
+./plugin-builder select -dir=~/Documentos/Cliente/pluginsCliente12
+
+# Using an alias defined in .Env (or .env) inside this repository
+./plugin-builder /plugin-path-1 -dir=Coposa
+./plugin-builder select -dir=GSS
+
+# Windows CMD / PowerShell
+.\plugin-builder.bat select -dir=Coposa
+.\plugin-builder.ps1 -Select -Dir Coposa
+.\plugin-builder.ps1 -Select -dir=GSS
+```
+
+Copy [`.env.example`](.env.example) to `.Env` (or `.env`) and define one `KEY=PATH` alias per line (both `.env` and `.Env` are git-ignored; if both exist, `.Env` takes precedence):
+
+```env
+GSS=/home/user/Documentos/GSS/pluginsGSS12
+Coposa=/home/user/Documentos/Coposa/pluginsCoposa12
+```
+
+Resolution precedence:
+
+1. `-dir=<path|key>` / `--dir=<path|key>` (alias lookup is exact first, then case-insensitive; paths with spaces can be quoted in `.Env`; `~` expands to the user home directory).
+2. `REPOSITORY_PLUGINS_COMPILADOS` environment variable (set automatically to `$REPOSITORY_PLUGINS/compilados` by `plugin-builder.ps1` when `-dir` is not supplied).
+3. Default `target/` folder inside this repository.
+
+Unknown bare keys (not present in `.Env`/`.env` and not looking like a path) fail fast before Maven runs and list the available alias keys.
+
+### Output JAR Naming
+
+`TargetPlatformPluginTagger` always normalizes copied JAR filenames to `<Bundle-SymbolicName>-<Version>-SNAPSHOT.jar`:
+
+- OSGi directives/parameters in `Bundle-SymbolicName` (such as `;singleton:=true`) are stripped (e.g. `net.frontuari.bi;singleton:=true` becomes `net.frontuari.bi-12.0.0-SNAPSHOT.jar`).
+- Version qualifiers/timestamps (e.g. `12.0.0.202612221830`, `12.0.0.SNAPSHOT`, `12.0.0.qualifier`) are normalized to `12.0.0-SNAPSHOT`.
+- Stale JARs with `;` in their filename from older builds are skipped when copying.
+
 ### Optional Environment Variables
 
 - `IDEMPIERE_PLUGINS_DIR`: overrides the directory scanned by `select` mode (takes precedence over `REPOSITORY_PLUGINS`).
-- `REPOSITORY_PLUGINS`: directory scanned by `select` mode if `IDEMPIERE_PLUGINS_DIR` is not set (defaults to `../plugins`), and used by `plugin-builder.ps1` to set `REPOSITORY_PLUGINS_COMPILADOS`.
-- `REPOSITORY_PLUGINS_COMPILADOS`: output folder where `TargetPlatformPluginTagger` copies compiled SNAPSHOT JARs (defaults to `target/`).
+- `REPOSITORY_PLUGINS`: directory scanned by `select` mode if `IDEMPIERE_PLUGINS_DIR` is not set (defaults to `../plugins`), and used by `plugin-builder.ps1` to set `REPOSITORY_PLUGINS_COMPILADOS` when `-dir` is not passed.
+- `REPOSITORY_PLUGINS_COMPILADOS`: output folder where `TargetPlatformPluginTagger` copies compiled SNAPSHOT JARs when `-dir` is not passed (defaults to `target/`).
 
 ### Running Selector Unit Tests
 
@@ -122,6 +164,16 @@ This script will generate automatically the files to compile any plugin:
 - `./pom.xml`
 - `com.ingeint.template.p2.targetplatform/com.ingeint.template.p2.targetplatform.target`
 - `com.ingeint.template.p2.targetplatform/pom.xml`
+
+## Repository Structure & Documentation
+
+- `plugin-builder` / `plugin-builder.bat` / `plugin-builder.ps1`: build orchestrator scripts for Linux/macOS, Windows CMD, and PowerShell.
+- `TargetPlatformPomGenerator.java`: generates Maven/Tycho POM and `.target` files from `template/*.xml`.
+- `TargetPlatformPluginSelector.java`: interactive plugin discovery and topological OSGi dependency resolver (`select` mode).
+- `TargetPlatformPluginTagger.java`: output directory resolver (`-dir`, `.Env`/`.env`, `REPOSITORY_PLUGINS_COMPILADOS`, `target/`) and JAR normalizer/copier.
+- `TargetPlatformPluginSelectorTest.java`: standalone Java unit tests (`java -ea`).
+- `.env.example`: template for local client output path aliases (`.Env` / `.env`, git-ignored).
+- [`doc/idempiere-target-platform-plugin_v1.0.0.md`](doc/idempiere-target-platform-plugin_v1.0.0.md): versioned functional documentation.
 
 For more information about the plugin structure go to:
 

@@ -6,10 +6,30 @@ OPTIONS=""
 SELECT_MODE=0
 SELECTED_FILE=".selected-plugins.tmp"
 PLUGINS_ARGS=""
+HAS_DIR_ARG=0
+OUTPUT_DIR_ARG=""
+EXPECT_DIR=0
+CALLER_DIR="$(pwd)"
+
+append_plugin_arg() {
+  escaped=$(printf '%s\n' "$1" | sed "s/'/'\\\\''/g")
+  PLUGINS_ARGS="$PLUGINS_ARGS '$escaped'"
+}
 
 # Procesar argumentos: separar opciones especiales de rutas de plugins
 for arg in "$@"
 do
+  if [ "$EXPECT_DIR" -eq 1 ]; then
+    if [ -z "$arg" ]; then
+      echo "[ERROR] El valor de -dir no puede estar vacio. Uso: -dir=<ruta|clave>" >&2
+      exit 1
+    fi
+    OUTPUT_DIR_ARG="$arg"
+    HAS_DIR_ARG=1
+    EXPECT_DIR=0
+    continue
+  fi
+
   case "$arg" in
     debug)
       OPTIONS="$OPTIONS -X"
@@ -28,21 +48,52 @@ do
     select)
       SELECT_MODE=1
       ;;
+    -dir|--dir)
+      EXPECT_DIR=1
+      ;;
+    -dir=*)
+      OUTPUT_DIR_ARG="${arg#-dir=}"
+      if [ -z "$OUTPUT_DIR_ARG" ]; then
+        echo "[ERROR] El valor de -dir= no puede estar vacio. Uso: -dir=<ruta|clave>" >&2
+        exit 1
+      fi
+      HAS_DIR_ARG=1
+      ;;
+    --dir=*)
+      OUTPUT_DIR_ARG="${arg#--dir=}"
+      if [ -z "$OUTPUT_DIR_ARG" ]; then
+        echo "[ERROR] El valor de --dir= no puede estar vacio. Uso: --dir=<ruta|clave>" >&2
+        exit 1
+      fi
+      HAS_DIR_ARG=1
+      ;;
     *)
       # Cualquier otro argumento se trata como ruta de plugin
-      PLUGINS_ARGS="$PLUGINS_ARGS \"$arg\""
+      append_plugin_arg "$arg"
       ;;
   esac
 done
 
-if [ -n "$REPOSITORY_PLUGINS" ]; then
-  echo "[INFO] Compilados se guardaran en: $REPOSITORY_PLUGINS"
-else
-  echo "[INFO] REPOSITORY_PLUGINS no definido, se usara la carpeta por defecto: target/"
+if [ "$EXPECT_DIR" -eq 1 ]; then
+  echo "[ERROR] Falta el valor para -dir. Uso: -dir=<ruta|clave>" >&2
+  exit 1
 fi
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 cd "$SCRIPT_DIR"
+
+# Compilar TargetPlatformPluginTagger una sola vez para validar/resolver la ruta destino antes de Maven
+javac TargetPlatformPluginTagger.java
+if [ "$HAS_DIR_ARG" -eq 1 ]; then
+  RESOLVED_OUTPUT_DIR="$(java TargetPlatformPluginTagger --resolve-dir "$OUTPUT_DIR_ARG" --base-dir "$CALLER_DIR")"
+else
+  RESOLVED_OUTPUT_DIR="$(java TargetPlatformPluginTagger --resolve-dir-default)"
+fi
+
+echo "[INFO] Compilados se guardaran en: $RESOLVED_OUTPUT_DIR"
+if [ ! -d "$RESOLVED_OUTPUT_DIR" ]; then
+  echo "[INFO] La carpeta destino no existe; se creara automaticamente al copiar los JARs."
+fi
 
 cleanup() {
   if [ "$SELECT_MODE" -eq 1 ] && [ -f "$SELECTED_FILE" ]; then
@@ -55,13 +106,15 @@ if [ "$SELECT_MODE" -eq 1 ]; then
   rm -f "$SELECTED_FILE"
   javac TargetPlatformPluginSelector.java
   java TargetPlatformPluginSelector --output "$SELECTED_FILE"
-  PLUGINS_ARGS="--list-file \"$SELECTED_FILE\""
+  set -- --list-file "$SELECTED_FILE"
+else
+  eval "set -- $PLUGINS_ARGS"
 fi
 
 echo ""
 echo "[STEP 1/4] Generando POMs..."
 javac TargetPlatformPomGenerator.java
-eval java TargetPlatformPomGenerator $PLUGINS_ARGS
+java TargetPlatformPomGenerator "$@"
 
 echo ""
 echo "[STEP 2/4] Maven validate..."
@@ -73,8 +126,7 @@ mvn verify -Didempiere.target=com.ingeint.template.p2.targetplatform $OPTIONS
 
 echo ""
 echo "[STEP 4/4] Copiando JARs compilados..."
-javac TargetPlatformPluginTagger.java
-eval java TargetPlatformPluginTagger $PLUGINS_ARGS
+java TargetPlatformPluginTagger --output-dir "$RESOLVED_OUTPUT_DIR" "$@"
 
 echo ""
 echo "[OK] Build completado."

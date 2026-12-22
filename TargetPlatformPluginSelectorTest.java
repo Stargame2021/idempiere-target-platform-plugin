@@ -5,6 +5,9 @@ import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.jar.Attributes;
+import java.util.jar.JarOutputStream;
+import java.util.jar.Manifest;
 
 public class TargetPlatformPluginSelectorTest {
 
@@ -19,6 +22,10 @@ public class TargetPlatformPluginSelectorTest {
         testParseSelectionInputValidAndInvalid();
         testWriteSelectedPluginsFile();
         testPluginTaggerReadsListFile();
+        testTaggerCleanSymbolicNameAndVersion();
+        testTaggerResolveOutputPathWithEnvFileAndDirectPaths();
+        testTaggerCopyJarsCleansNameAndCreatesDir();
+        testTaggerGetPluginsPathStripsDirOptions();
         System.out.println("ALL TESTS PASSED");
     }
 
@@ -243,6 +250,195 @@ public class TargetPlatformPluginSelectorTest {
             assertEquals(Collections.singletonList(p1), positional, "Tagger should preserve positional args");
         } finally {
             deleteRecursively(tempRoot);
+        }
+    }
+
+    private static void testTaggerCleanSymbolicNameAndVersion() {
+        assertEquals("net.frontuari.bi",
+                TargetPlatformPluginTagger.cleanSymbolicName("net.frontuari.bi;singleton:=true"),
+                "Strip singleton directive from BSN");
+        assertEquals("kanbanBoard",
+                TargetPlatformPluginTagger.cleanSymbolicName("kanbanBoard;singleton:=true"),
+                "Strip singleton directive from kanbanBoard");
+        assertEquals("org.example.bundle",
+                TargetPlatformPluginTagger.cleanSymbolicName("org.example.bundle; singleton:=true; fragment-attachment:=always"),
+                "Strip multiple OSGi directives");
+        assertEquals(null,
+                TargetPlatformPluginTagger.cleanSymbolicName("  ;singleton:=true "),
+                "Blank BSN before semicolon returns null");
+
+        List<String> versionInputs = Arrays.asList(
+                "12.0.0.202612221830",
+                "12.0.0.SNAPSHOT",
+                "12.0.0.qualifier",
+                "12.0.0-SNAPSHOT",
+                "12.0.0-snapshot",
+                "12.0.0"
+        );
+        for (String input : versionInputs) {
+            assertEquals("12.0.0-SNAPSHOT",
+                    TargetPlatformPluginTagger.toSnapshotVersion(input),
+                    "Normalize version: " + input);
+        }
+    }
+
+    private static void testTaggerResolveOutputPathWithEnvFileAndDirectPaths() throws IOException {
+        Path tempRoot = Files.createTempDirectory("tp-tagger-env-test-");
+        try {
+            Path envDir = tempRoot.resolve("tool");
+            Path baseDir = tempRoot.resolve("caller");
+            Files.createDirectories(envDir);
+            Files.createDirectories(baseDir);
+            Path userHome = Path.of(System.getProperty("user.home")).toAbsolutePath().normalize();
+
+            // Lowercase .env only
+            Files.writeString(envDir.resolve(".env"),
+                    "LowerOnly=/tmp/from-lowercase\n"
+                            + "Shared=/tmp/from-lowercase-shared\n",
+                    StandardCharsets.UTF_8);
+
+            // Uppercase .Env overrides .env
+            String envContent = "\uFEFF"
+                    + "# Client aliases\n"
+                    + "\n"
+                    + "Shared=/tmp/from-uppercase-shared\n"
+                    + "GSS=\"/tmp/client spaces/gss\"\n"
+                    + "export Coposa='~/Documentos/Coposa/pluginsCoposa12'\n";
+            Files.writeString(envDir.resolve(".Env"), envContent, StandardCharsets.UTF_8);
+
+            assertEquals(Path.of("/tmp/from-lowercase").toAbsolutePath().normalize(),
+                    TargetPlatformPluginTagger.resolveOutputPath("LowerOnly", envDir, baseDir, null),
+                    "Fallback to .env when key only in .env");
+            assertEquals(Path.of("/tmp/from-uppercase-shared").toAbsolutePath().normalize(),
+                    TargetPlatformPluginTagger.resolveOutputPath("Shared", envDir, baseDir, null),
+                    ".Env takes precedence over .env");
+            assertEquals(Path.of("/tmp/client spaces/gss").toAbsolutePath().normalize(),
+                    TargetPlatformPluginTagger.resolveOutputPath("gss", envDir, baseDir, "/tmp/env-compilados"),
+                    "Case-insensitive alias lookup overrides envCompilados");
+            assertEquals(userHome.resolve("Documentos/Coposa/pluginsCoposa12").normalize(),
+                    TargetPlatformPluginTagger.resolveOutputPath("Coposa", envDir, baseDir, null),
+                    "Supports export prefix, single quotes, and ~ expansion");
+
+            Path directNonExistent = tempRoot.resolve("new/nested/plugins");
+            assertEquals(directNonExistent.toAbsolutePath().normalize(),
+                    TargetPlatformPluginTagger.resolveOutputPath(directNonExistent.toString(), envDir, baseDir, "/tmp/env-compilados"),
+                    "Direct absolute path overrides envCompilados");
+            assertEquals(baseDir.resolve("rel-out").normalize(),
+                    TargetPlatformPluginTagger.resolveOutputPath("./rel-out", envDir, baseDir, null),
+                    "Relative ./ path resolved against baseDir");
+
+            assertEquals(Path.of("/tmp/env-compilados").toAbsolutePath().normalize(),
+                    TargetPlatformPluginTagger.resolveOutputPath(null, envDir, baseDir, "/tmp/env-compilados"),
+                    "envCompilados used when -dir is absent");
+            assertEquals(envDir.resolve("target").toAbsolutePath().normalize(),
+                    TargetPlatformPluginTagger.resolveOutputPath(null, envDir, baseDir, null),
+                    "Default target/ used when neither -dir nor envCompilados is set");
+
+            // Unknown bare key with .Env present should fail and list available keys
+            try {
+                TargetPlatformPluginTagger.resolveOutputPath("UnknownClient", envDir, baseDir, null);
+                throw new AssertionError("Expected IllegalArgumentException for unknown alias key");
+            } catch (IllegalArgumentException expected) {
+                if (!expected.getMessage().contains("GSS") || !expected.getMessage().contains("Coposa")) {
+                    throw new AssertionError("Error message should list available keys, got: " + expected.getMessage());
+                }
+            }
+
+            // Unknown bare key with no .Env/.env present should fail
+            Path emptyEnvDir = tempRoot.resolve("no-env");
+            Files.createDirectories(emptyEnvDir);
+            assertThrowsIllegalArg(
+                    () -> {
+                        try {
+                            TargetPlatformPluginTagger.resolveOutputPath("MissingEnvKey", emptyEnvDir, baseDir, null);
+                        } catch (IOException e) {
+                            throw new RuntimeException(e);
+                        }
+                    },
+                    "unknown bare key without .Env/.env"
+            );
+        } finally {
+            deleteRecursively(tempRoot);
+        }
+    }
+
+    private static void testTaggerCopyJarsCleansNameAndCreatesDir() throws IOException {
+        Path tempRoot = Files.createTempDirectory("tp-tagger-copy-test-");
+        try {
+            Path pluginDir = tempRoot.resolve("net.frontuari.bi");
+            Path pluginTarget = pluginDir.resolve("target");
+            Files.createDirectories(pluginTarget);
+
+            createFakeJar(
+                    pluginTarget.resolve("net.frontuari.bi-12.0.0-SNAPSHOT.jar"),
+                    "net.frontuari.bi;singleton:=true",
+                    "12.0.0.202612221830"
+            );
+            createFakeJar(
+                    pluginTarget.resolve("net.frontuari.bi;singleton:=true-12.0.0-SNAPSHOT.jar"),
+                    "net.frontuari.bi;singleton:=true",
+                    "12.0.0.202612221830"
+            );
+            createFakeJar(
+                    pluginTarget.resolve("net.frontuari.bi-tests-12.0.0-SNAPSHOT.jar"),
+                    "net.frontuari.bi.tests",
+                    "12.0.0.202612221830"
+            );
+
+            Path nestedOutput = tempRoot.resolve("clients/coposa/plugins12");
+            TargetPlatformPluginTagger.copyJars(Collections.singletonList(pluginDir), nestedOutput);
+
+            assertEquals(true, Files.isDirectory(nestedOutput), "Nested output directory created");
+            List<String> outputNames = new java.util.ArrayList<>();
+            try (java.util.stream.Stream<Path> stream = Files.list(nestedOutput)) {
+                stream.forEach(p -> outputNames.add(p.getFileName().toString()));
+            }
+            assertEquals(
+                    Collections.singletonList("net.frontuari.bi-12.0.0-SNAPSHOT.jar"),
+                    outputNames,
+                    "Output folder should contain only clean JAR name"
+            );
+        } finally {
+            deleteRecursively(tempRoot);
+        }
+    }
+
+    private static void testTaggerGetPluginsPathStripsDirOptions() throws IOException {
+        Path tempRoot = Files.createTempDirectory("tp-tagger-args-test-");
+        try {
+            Path p1 = tempRoot.resolve("plugin-a").toAbsolutePath().normalize();
+            Path p2 = tempRoot.resolve("plugin-b").toAbsolutePath().normalize();
+            Path listFile = tempRoot.resolve(".selected-plugins.tmp");
+            Files.write(listFile, Arrays.asList(p1.toString(), p2.toString()), StandardCharsets.UTF_8);
+
+            List<Path> positional = TargetPlatformPluginTagger.getPluginsPath(new String[]{
+                    "--output-dir", "/tmp/out",
+                    p1.toString(),
+                    "-dir=Coposa",
+                    "--dir", "GSS",
+                    "--base-dir", "/tmp/caller",
+                    p2.toString()
+            });
+            assertEquals(Arrays.asList(p1, p2), positional, "Dir options stripped from positional args");
+
+            List<Path> fromList = TargetPlatformPluginTagger.getPluginsPath(new String[]{
+                    "--output-dir", "/tmp/out",
+                    "--list-file", listFile.toString()
+            });
+            assertEquals(Arrays.asList(p1, p2), fromList, "List file read even when preceded by --output-dir");
+        } finally {
+            deleteRecursively(tempRoot);
+        }
+    }
+
+    private static void createFakeJar(Path jarPath, String symbolicName, String version) throws IOException {
+        Manifest manifest = new Manifest();
+        Attributes main = manifest.getMainAttributes();
+        main.put(Attributes.Name.MANIFEST_VERSION, "1.0");
+        main.putValue("Bundle-SymbolicName", symbolicName);
+        main.putValue("Bundle-Version", version);
+        try (JarOutputStream jos = new JarOutputStream(Files.newOutputStream(jarPath), manifest)) {
+            jos.flush();
         }
     }
 
