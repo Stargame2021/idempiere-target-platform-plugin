@@ -19,6 +19,7 @@ public class TargetPlatformPluginSelectorTest {
         testParseSelectionInputValidAndInvalid();
         testWriteSelectedPluginsFile();
         testPluginTaggerReadsListFile();
+        testPluginTaggerStripsSymbolicNameDirectives();
         testLenientManifestParsingOnInvalidHeaderField();
         System.out.println("ALL TESTS PASSED");
     }
@@ -245,6 +246,18 @@ public class TargetPlatformPluginSelectorTest {
         } finally {
             deleteRecursively(tempRoot);
         }
+    }
+
+    private static void testPluginTaggerStripsSymbolicNameDirectives() {
+        assertEquals("net.frontuari.digitalprinter",
+                TargetPlatformPluginTagger.cleanSymbolicName("net.frontuari.digitalprinter;singleton:=true"),
+                "Tagger should strip ;singleton:=true from Bundle-SymbolicName");
+        assertEquals("com.example.bundle",
+                TargetPlatformPluginTagger.cleanSymbolicName(" com.example.bundle "),
+                "Tagger should trim plain Bundle-SymbolicName");
+        assertEquals(null,
+                TargetPlatformPluginTagger.cleanSymbolicName(null),
+                "Null Bundle-SymbolicName stays null");
     }
 
     private static void testLenientManifestParsingOnInvalidHeaderField() throws IOException {

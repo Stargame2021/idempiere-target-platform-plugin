@@ -5,6 +5,7 @@ set -e
 OPTIONS=""
 SELECT_MODE=0
 SELECTED_FILE=".selected-plugins.tmp"
+BUILD_DIR=".build"
 PLUGINS_ARGS=""
 
 # Procesar argumentos: separar opciones especiales de rutas de plugins
@@ -45,23 +46,24 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 cd "$SCRIPT_DIR"
 
 cleanup() {
-  if [ "$SELECT_MODE" -eq 1 ] && [ -f "$SELECTED_FILE" ]; then
-    rm -f "$SELECTED_FILE"
-  fi
+  rm -f "$SELECTED_FILE"
+  rm -rf "$BUILD_DIR"
 }
 trap cleanup EXIT INT TERM
 
+mkdir -p "$BUILD_DIR"
+
 if [ "$SELECT_MODE" -eq 1 ]; then
   rm -f "$SELECTED_FILE"
-  javac TargetPlatformPluginSelector.java
-  java TargetPlatformPluginSelector --output "$SELECTED_FILE"
+  javac -d "$BUILD_DIR" TargetPlatformPluginSelector.java
+  java -cp "$BUILD_DIR" TargetPlatformPluginSelector --output "$SELECTED_FILE"
   PLUGINS_ARGS="--list-file \"$SELECTED_FILE\""
 fi
 
 echo ""
 echo "[STEP 1/4] Generando POMs..."
-javac TargetPlatformPomGenerator.java
-eval java TargetPlatformPomGenerator $PLUGINS_ARGS
+javac -d "$BUILD_DIR" TargetPlatformPomGenerator.java
+eval java -cp "\"$BUILD_DIR\"" TargetPlatformPomGenerator $PLUGINS_ARGS
 
 echo ""
 echo "[STEP 2/4] Maven validate..."
@@ -73,8 +75,8 @@ mvn verify -Didempiere.target=com.ingeint.template.p2.targetplatform $OPTIONS
 
 echo ""
 echo "[STEP 4/4] Copiando JARs compilados..."
-javac TargetPlatformPluginTagger.java
-eval java TargetPlatformPluginTagger $PLUGINS_ARGS
+javac -d "$BUILD_DIR" TargetPlatformPluginTagger.java
+eval java -cp "\"$BUILD_DIR\"" TargetPlatformPluginTagger $PLUGINS_ARGS
 
 echo ""
 echo "[OK] Build completado."

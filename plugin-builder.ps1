@@ -64,7 +64,12 @@ if ($build) {
 # Si no -> usa "target\" local
 # ---------------------------------------------------------------------------
 if ($env:REPOSITORY_PLUGINS) {
-    $CompiladosPath = Join-Path $env:REPOSITORY_PLUGINS "compilados"
+    $cleanRepoPlugins = $env:REPOSITORY_PLUGINS.TrimEnd('\', '/')
+    if ((Split-Path $cleanRepoPlugins -Leaf) -ieq "compilados") {
+        $CompiladosPath = $cleanRepoPlugins
+    } else {
+        $CompiladosPath = Join-Path $cleanRepoPlugins "compilados"
+    }
     if (-not (Test-Path $CompiladosPath)) {
         New-Item -ItemType Directory -Path $CompiladosPath -Force | Out-Null
         Write-Host "[INFO] Carpeta creada: $CompiladosPath"
@@ -88,6 +93,7 @@ if ($env:REPOSITORY_PLUGINS) {
 $pluginsTxtPath     = Join-Path $PSScriptRoot "plugins.txt"
 $pluginsTxtCreated  = $false
 $selectedFilePath   = Join-Path $PSScriptRoot ".selected-plugins.tmp"
+$buildClassesDir    = Join-Path $PSScriptRoot ".build"
 $javaListArgs       = @()
 
 # Permitir tambien ./plugin-builder.ps1 select como argumento posicional
@@ -125,13 +131,16 @@ if (-not $Select) {
 # ---------------------------------------------------------------------------
 Push-Location $PSScriptRoot
 try {
+    if (-not (Test-Path $buildClassesDir)) {
+        New-Item -ItemType Directory -Path $buildClassesDir -Force | Out-Null
+    }
 
     if ($Select) {
         if (Test-Path $selectedFilePath) { Remove-Item $selectedFilePath -Force }
-        & javac TargetPlatformPluginSelector.java
+        & javac -d $buildClassesDir TargetPlatformPluginSelector.java
         if ($LASTEXITCODE -ne 0) { throw "Error compilando TargetPlatformPluginSelector.java" }
 
-        & java TargetPlatformPluginSelector --output $selectedFilePath
+        & java -cp $buildClassesDir TargetPlatformPluginSelector --output $selectedFilePath
         if ($LASTEXITCODE -ne 0) {
             if ($LASTEXITCODE -eq 2) {
                 return
@@ -142,10 +151,10 @@ try {
     }
 
     Write-Host "`n[STEP 1/4] Generando POMs..."
-    & javac TargetPlatformPomGenerator.java
+    & javac -d $buildClassesDir TargetPlatformPomGenerator.java
     if ($LASTEXITCODE -ne 0) { throw "Error compilando TargetPlatformPomGenerator.java" }
 
-    & java TargetPlatformPomGenerator @javaListArgs
+    & java -cp $buildClassesDir TargetPlatformPomGenerator @javaListArgs
     if ($LASTEXITCODE -ne 0) { throw "Error ejecutando TargetPlatformPomGenerator" }
 
     Write-Host "`n[STEP 2/4] Maven validate..."
@@ -159,19 +168,22 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "Maven verify fallo" }
 
     Write-Host "`n[STEP 4/4] Copiando JARs compilados..."
-    & javac TargetPlatformPluginTagger.java
+    & javac -d $buildClassesDir TargetPlatformPluginTagger.java
     if ($LASTEXITCODE -ne 0) { throw "Error compilando TargetPlatformPluginTagger.java" }
 
-    & java TargetPlatformPluginTagger @javaListArgs
+    & java -cp $buildClassesDir TargetPlatformPluginTagger @javaListArgs
     if ($LASTEXITCODE -ne 0) { throw "Error ejecutando TargetPlatformPluginTagger" }
 
 } finally {
-    # Eliminar plugins.txt si fue creado por este script
+    # Eliminar archivos temporales creados durante el build
     if ($pluginsTxtCreated -and (Test-Path $pluginsTxtPath)) {
         Remove-Item $pluginsTxtPath -Force
     }
-    if ($Select -and (Test-Path $selectedFilePath)) {
+    if (Test-Path $selectedFilePath) {
         Remove-Item $selectedFilePath -Force
+    }
+    if (Test-Path $buildClassesDir) {
+        Remove-Item $buildClassesDir -Recurse -Force
     }
     Pop-Location
 }

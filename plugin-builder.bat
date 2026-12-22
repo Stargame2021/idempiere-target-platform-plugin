@@ -5,6 +5,7 @@ set DEBUG_MODE=
 set SELECT_MODE=0
 set PLUGINS_PATH=
 set SELECTED_FILE=.selected-plugins.tmp
+set BUILD_DIR=.build
 
 :parse_args
 if "%~1"=="" goto after_parse
@@ -29,26 +30,31 @@ if defined REPOSITORY_PLUGINS (
   echo [INFO] REPOSITORY_PLUGINS no definido, se usara la carpeta por defecto: target\
 )
 
+set BUILD_EXIT=0
+if not exist "%BUILD_DIR%" mkdir "%BUILD_DIR%"
+
 if "%SELECT_MODE%"=="1" (
   if exist "%SELECTED_FILE%" del /f /q "%SELECTED_FILE%"
-  javac TargetPlatformPluginSelector.java
-  if errorlevel 1 exit /b 1
-  java TargetPlatformPluginSelector --output "%SELECTED_FILE%"
+  javac -d "%BUILD_DIR%" TargetPlatformPluginSelector.java
+  if errorlevel 1 (
+    set BUILD_EXIT=!errorlevel!
+    goto cleanup
+  )
+  java -cp "%BUILD_DIR%" TargetPlatformPluginSelector --output "%SELECTED_FILE%"
   set SEL_EXIT=!errorlevel!
   if not "!SEL_EXIT!"=="0" (
-    if exist "%SELECTED_FILE%" del /f /q "%SELECTED_FILE%"
-    exit /b !SEL_EXIT!
+    set BUILD_EXIT=!SEL_EXIT!
+    goto cleanup
   )
   set PLUGINS_PATH=--list-file "%SELECTED_FILE%"
 )
 
-set BUILD_EXIT=0
-javac TargetPlatformPomGenerator.java
+javac -d "%BUILD_DIR%" TargetPlatformPomGenerator.java
 if errorlevel 1 (
   set BUILD_EXIT=!errorlevel!
   goto cleanup
 )
-java TargetPlatformPomGenerator %PLUGINS_PATH%
+java -cp "%BUILD_DIR%" TargetPlatformPomGenerator %PLUGINS_PATH%
 if errorlevel 1 (
   set BUILD_EXIT=!errorlevel!
   goto cleanup
@@ -63,19 +69,18 @@ if errorlevel 1 (
   set BUILD_EXIT=!errorlevel!
   goto cleanup
 )
-javac TargetPlatformPluginTagger.java
+javac -d "%BUILD_DIR%" TargetPlatformPluginTagger.java
 if errorlevel 1 (
   set BUILD_EXIT=!errorlevel!
   goto cleanup
 )
-java TargetPlatformPluginTagger %PLUGINS_PATH%
+java -cp "%BUILD_DIR%" TargetPlatformPluginTagger %PLUGINS_PATH%
 if errorlevel 1 (
   set BUILD_EXIT=!errorlevel!
   goto cleanup
 )
 
 :cleanup
-if "%SELECT_MODE%"=="1" (
-  if exist "%SELECTED_FILE%" del /f /q "%SELECTED_FILE%"
-)
+if exist "%SELECTED_FILE%" del /f /q "%SELECTED_FILE%"
+if exist "%BUILD_DIR%" rmdir /s /q "%BUILD_DIR%"
 exit /b %BUILD_EXIT%

@@ -70,7 +70,7 @@ public class TargetPlatformPluginTagger {
                         continue;
                     }
 
-                    String symbolicName = manifest.getMainAttributes().getValue("Bundle-SymbolicName");
+                    String symbolicName = cleanSymbolicName(manifest.getMainAttributes().getValue("Bundle-SymbolicName"));
                     String version = manifest.getMainAttributes().getValue("Bundle-Version");
 
                     if (symbolicName == null || version == null) {
@@ -96,6 +96,15 @@ public class TargetPlatformPluginTagger {
             }
         }
         System.out.printf("%nTotal plugins copiados: %d -> %s%n", count, PLUGINS_TARGET_PATH);
+    }
+
+    static String cleanSymbolicName(String rawSymbolicName) {
+        if (rawSymbolicName == null) {
+            return null;
+        }
+        int semiIdx = rawSymbolicName.indexOf(';');
+        String cleaned = (semiIdx >= 0 ? rawSymbolicName.substring(0, semiIdx) : rawSymbolicName).trim();
+        return cleaned.isEmpty() ? null : cleaned;
     }
 
     /**
